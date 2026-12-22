@@ -13,13 +13,22 @@ from pyglet.graphics.shader import Shader, ShaderProgram
 rng = random.Random(42)
 alphabet = 'roseilybumpafntwhgv'
 points = []
+contours = []
 X,Y,Z = np.eye(3)
 def radial(a):
     return cos(a)*X + sin(a)*Z
 
 def dot(p, color, word, i, size=6, kind=0, edge=False):
-    if edge: size=-3.1
+    if edge: size=-1.95 if word in ("rose", "lily", "bloom") else -3.1
     points.append((*p, *color, alphabet.index(word[i%len(word)]), size, kind, rng.random()))
+
+def trace(track, p):
+    if track:
+        start=track[-1]
+        count=int(np.ceil(np.linalg.norm(p-start)/.75))
+        for i in range(1,count):
+            contours.append((*(start+(p-start)*(i/count)),*points[-1][3:]))
+    track.append(p)
 
 def grid(n):
     return np.linspace(0,1,n)
@@ -84,6 +93,7 @@ def flower(a,tilt,r,h,s,lily,cream=False):
         for k in range(6):
             b=phase+k*pi/3
             d,e=plane(b),plane(b+pi/2)
+            sides=[[],[]]
             for j,t in enumerate(grid(34)):
                 w=(sin(pi*t)**.78)*(.265 if k%2 else .32)
                 for i,u in enumerate(grid(max(2,int(2*w*s/2.3)+1))*2-1):
@@ -95,6 +105,7 @@ def flower(a,tilt,r,h,s,lily,cream=False):
                     if t<.22: c=np.array([.78,.65,.33])
                     if .24<t<.68 and rng.random()<.065: c*=.4
                     dot(p,c*(.7+.32*t+.1*cos(b)), 'lily' if k%2 else 'bloom',i,6.6,edge=abs(u)>.999)
+                    if abs(u)>.999: trace(sides[int(u>0)],p)
         for k in range(7):
             d=plane(k*1.047)
             for i,t in enumerate(grid(32)):
@@ -107,6 +118,8 @@ def flower(a,tilt,r,h,s,lily,cream=False):
         for k in range(19):
             b=phase+k*2.4
             r0=.09+.91*(k/18)**.83
+            sides=[[],[]]
+            rim=[]
             for j,t in enumerate(grid(14)):
                 for i,u in enumerate(grid(int(10+34*r0))*2-1):
                     radius=r0*(.49+.46*t+.1*t**6)*(1-.21*u*u)
@@ -114,6 +127,8 @@ def flower(a,tilt,r,h,s,lily,cream=False):
                     p=center+s*(plane(b+u*1.04+.23*t)*radius+normal*z)
                     c=base*(.37+.61*t+.11*cos(b)-.1*u*u)+np.array([.04,.10,.095])*t**8
                     dot(p,c,'rose',i,6.2,edge=t==1 or abs(u)>.999)
+                    if abs(u)>.999: trace(sides[int(u>0)],p)
+                    if t==1: trace(rim,p)
 
 flower(0,0,0,202,68,False)
 for k in range(6):
@@ -157,7 +172,8 @@ void main(){
     float s=min(viewport.x/630.,viewport.y/710.);
     float size=abs(info.y);
     glyph=info.x;
-    col=info.y<0.?tint*.45:tint;
+    bool petalEdge=info.y<0. && info.y>-3.;
+    col=petalEdge?vec3(0.):(info.y<0.?tint*.45:tint);
     mist=0.;
     if(info.z<0.5){
         float age=(tick*155.-(p.y+310.))/115.-info.w*.53;
@@ -198,7 +214,8 @@ void main(){
         size*=depth;
         s*=zoom;
     }
-    ink=info.y<0.?(1.-mist)*.68:0.;
+    ink=info.y<0.?(1.-mist)*(petalEdge?1.:.68):0.;
+    if(petalEdge) p.z+=1.2;
     gl_Position=vec4(p.xy*2.*s/viewport,-p.z/600.,1.);
     gl_PointSize=max(1.,size*s);
     fill=(abs(info.y-6.9)<.01?.34:.55)*(1.-smoothstep(4.,14.,gl_PointSize));
@@ -222,6 +239,8 @@ void main(){
     color=vec4(col,a);
 }"""
 program=ShaderProgram(Shader(vertex,'vertex'),Shader(fragment,'fragment'))
+points.extend(contours)
+contours.clear()
 data=np.array(points,dtype='f')
 points.clear()
 mesh=program.vertex_list(len(data),GL_POINTS,drift=('f',np.random.default_rng(27).standard_normal(len(data)*2).astype('f')),pos=('f',data[:,:3].flatten()),tint=('f',data[:,3:6].flatten()),info=('f',data[:,6:].flatten()))
