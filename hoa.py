@@ -13,22 +13,13 @@ from pyglet.graphics.shader import Shader, ShaderProgram
 rng = random.Random(42)
 alphabet = 'roseilybumpafntwhgv'
 points = []
-contours = []
 X,Y,Z = np.eye(3)
 def radial(a):
     return cos(a)*X + sin(a)*Z
 
 def dot(p, color, word, i, size=6, kind=0, edge=False):
-    if edge: size=-1.95 if word in ("rose", "lily", "bloom") else -3.1
+    if edge: size=-3.1
     points.append((*p, *color, alphabet.index(word[i%len(word)]), size, kind, rng.random()))
-
-def trace(track, p):
-    if track:
-        start=track[-1]
-        count=int(np.ceil(np.linalg.norm(p-start)/.75))
-        for i in range(1,count):
-            contours.append((*(start+(p-start)*(i/count)),*points[-1][3:]))
-    track.append(p)
 
 def grid(n):
     return np.linspace(0,1,n)
@@ -76,7 +67,6 @@ def flower(a,tilt,r,h,s,lily,cream=False):
     U=radial(a+pi/2)
     V=np.cross(normal,U)
     center=r*radial(a)+h*Y
-    if lily: center+=normal*(13 if r>120 else 9)+Y*5
     phase=rng.random()*tau
     def plane(b):
         return U*cos(b)+V*sin(b)
@@ -94,24 +84,17 @@ def flower(a,tilt,r,h,s,lily,cream=False):
         for k in range(6):
             b=phase+k*pi/3
             d,e=plane(b),plane(b+pi/2)
-            sides=[[],[]]
             for j,t in enumerate(grid(34)):
                 w=(sin(pi*t)**.78)*(.265 if k%2 else .32)
                 for i,u in enumerate(grid(max(2,int(2*w*s/2.3)+1))*2-1):
                     z=.43*sin(2.8*t)-.04*t+.104*u*u+.036*cos(17*t)*u*u
                     p=center+s*(d*t+e*w*u+normal*(z+.07*(k%2)))
-                    if p[1]<100:
-                        radius=np.hypot(p[0],p[2])
-                        limit=168+.78*p[1]+.006*max(0,p[1]-55)**2
-                        if radius>limit:
-                            p[[0,2]]*=limit/radius
                     f=abs(u)**2
                     c=np.array([.91,.105+.60*f+.22*t,.36+.54*f+.14*t])
                     if abs(u)>.74 or t>.94: c=np.array([1,.95,.93])
                     if t<.22: c=np.array([.78,.65,.33])
                     if .24<t<.68 and rng.random()<.065: c*=.4
                     dot(p,c*(.7+.32*t+.1*cos(b)), 'lily' if k%2 else 'bloom',i,6.6,edge=abs(u)>.999)
-                    if abs(u)>.999: trace(sides[int(u>0)],p)
         for k in range(7):
             d=plane(k*1.047)
             for i,t in enumerate(grid(32)):
@@ -124,8 +107,6 @@ def flower(a,tilt,r,h,s,lily,cream=False):
         for k in range(19):
             b=phase+k*2.4
             r0=.09+.91*(k/18)**.83
-            sides=[[],[]]
-            rim=[]
             for j,t in enumerate(grid(14)):
                 for i,u in enumerate(grid(int(10+34*r0))*2-1):
                     radius=r0*(.49+.46*t+.1*t**6)*(1-.21*u*u)
@@ -133,8 +114,6 @@ def flower(a,tilt,r,h,s,lily,cream=False):
                     p=center+s*(plane(b+u*1.04+.23*t)*radius+normal*z)
                     c=base*(.37+.61*t+.11*cos(b)-.1*u*u)+np.array([.04,.10,.095])*t**8
                     dot(p,c,'rose',i,6.2,edge=t==1 or abs(u)>.999)
-                    if abs(u)>.999: trace(sides[int(u>0)],p)
-                    if t==1: trace(rim,p)
 
 flower(0,0,0,202,68,False)
 for k in range(6):
@@ -165,7 +144,6 @@ out float ink;
 out vec3 col;
 flat out float glyph;
 out float fill;
-uniform int surface;
 uniform vec2 viewport;
 uniform float tick, angle, tilt, zoom, focus;
 vec3 butterfly(float t){
@@ -179,8 +157,7 @@ void main(){
     float s=min(viewport.x/630.,viewport.y/710.);
     float size=abs(info.y);
     glyph=info.x;
-    bool petalEdge=info.y<0. && info.y>-3.;
-    col=petalEdge?vec3(0.):(info.y<0.?tint*.45:tint);
+    col=info.y<0.?tint*.45:tint;
     mist=0.;
     if(info.z<0.5){
         float age=(tick*155.-(p.y+310.))/115.-info.w*.53;
@@ -221,12 +198,7 @@ void main(){
         size*=depth;
         s*=zoom;
     }
-    ink=info.y<0.?(1.-mist)*(petalEdge?1.:.68):0.;
-    if(surface==1){
-        if(info.z>.5 || info.y<0. || mist>.015) p.x=5000.;
-        p.z-=3.2;
-        size=info.y>=7.?3.5:6.6;
-    }else if(petalEdge) p.z+=.3;
+    ink=info.y<0.?(1.-mist)*.68:0.;
     gl_Position=vec4(p.xy*2.*s/viewport,-p.z/600.,1.);
     gl_PointSize=max(1.,size*s);
     fill=(abs(info.y-6.9)<.01?.34:.55)*(1.-smoothstep(4.,14.,gl_PointSize));
@@ -237,16 +209,10 @@ flat in float glyph;
 in float fill;
 in float mist;
 in float ink;
-uniform int surface;
 uniform sampler2D atlas;
 out vec4 color;
 void main(){
     vec2 uv=gl_PointCoord;
-    if(surface==1){
-        if(length(uv-.5)>.49) discard;
-        color=vec4(col*.52,1.);
-        return;
-    }
     float mask=texture(atlas,vec2((glyph+uv.x)/32.,uv.y)).r;
     float a=max(mask,fill*(1.-smoothstep(.27,.5,length(uv-.5))));
     float soft=exp(-13.*dot(uv-.5,uv-.5));
@@ -256,8 +222,6 @@ void main(){
     color=vec4(col,a);
 }"""
 program=ShaderProgram(Shader(vertex,'vertex'),Shader(fragment,'fragment'))
-points.extend(contours)
-contours.clear()
 data=np.array(points,dtype='f')
 points.clear()
 mesh=program.vertex_list(len(data),GL_POINTS,drift=('f',np.random.default_rng(27).standard_normal(len(data)*2).astype('f')),pos=('f',data[:,:3].flatten()),tint=('f',data[:,3:6].flatten()),info=('f',data[:,6:].flatten()))
@@ -298,9 +262,6 @@ def on_draw():
     program['tilt']=pitch+.315+.545*near
     program['zoom']=scale*(1+near*1.95)
     program['focus']=near*158.
-    program['surface']=1
-    mesh.draw(GL_POINTS)
-    program['surface']=0
     mesh.draw(GL_POINTS)
     program.stop()
 
